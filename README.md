@@ -12,15 +12,21 @@ function Gradescope will call day by day.
    python -m venv .venv
    source .venv/bin/activate
    ```
-2. Install the packages allowed by the assignment:
+2. Install the packages allowed by the assignment plus live-trading helpers:
    ```bash
-   pip install numpy==2.1.1 pandas==2.2.2 scipy==1.14.1 statsmodels==0.14.2
+   pip install numpy==2.1.1 pandas==2.2.2 scipy==1.14.1 statsmodels==0.14.2 requests
    ```
 
 ## Key Files
-- `myStrategy.py` – Final EMA+RSI trading logic. Gradescope only needs this file.
-- `bestParamByExhaustiveSearch.py` – Grid search that sweeps EMA/RSI parameters
-  on the provided price series and reports the best return rate.
+- `myStrategy.py` – Submission entry point delegating to the shared strategy core.
+- `strategy_core.py` – Reusable EMA/RSI indicator implementations, signal
+  generation, and backtest helpers shared by homework and live tooling.
+- `bestParamByExhaustiveSearch.py` – Grid search exploring EMA/RSI hyperparameters
+  on any CSV with an `Adj Close` column and reporting top configurations.
+- `run_live_strategy.py` – Command-line tool that runs the strategy on live
+  Taiwan data (via TWSE API) or user-provided CSVs and exports signals.
+- `twse_fetch.py` – Thin client around the TWSE STOCK_DAY API to download daily
+  OHLCV data for a given stock number.
 - `rrEstimate.py` – Backtesting harness that mimics the autograder interface.
 - `public.csv` – Adj Close prices for a virtual Taiwanese stock used for local
   tuning and validation.
@@ -40,6 +46,42 @@ function Gradescope will call day by day.
 
 3. Submit `myStrategy.py` to Gradescope. Every call must finish in under
    0.01 second and must remain deterministic (no randomness or look-ahead).
+
+## Using the Strategy on TWSE Data
+1. Fetch data directly from TWSE and print the latest signal:
+   ```bash
+   python run_live_strategy.py --symbol 2330 --start 2024-01-01 --end 2025-01-31
+   ```
+2. Run on a local CSV (must contain `Date` plus `Close` or `Adj Close`):
+   ```bash
+   python run_live_strategy.py --csv my_tw_stock.csv --price-column Close --output signals.csv
+   ```
+3. Override parameters for experimentation (e.g., slow EMA = 20):
+   ```bash
+   python run_live_strategy.py --csv my_tw_stock.csv --slow 20 --buy 58 --sell 34
+   ```
+
+The script prints the final backtested capital, current signal (1 buy / -1 sell / 0
+hold), and optionally exports a CSV with daily signals for downstream tooling or
+manual execution. Integrating with a brokerage API can be done by wiring the
+generated signals into your order-management workflow.
+
+## End-to-End Trading Workflow
+1. **Prepare the environment** – activate the virtualenv (`source .venv/bin/activate`)
+   and pull the latest changes/parameters.
+2. **Fetch fresh market data** – run
+   ```bash
+   python run_live_strategy.py --symbol 2330 --start YYYY-MM-01 --end YYYY-MM-DD --output 2330_signals.csv
+   ```
+   replacing the dates with the window you want to analyse.
+3. **Review signals** – open the exported CSV (or inspect the console output) to
+   confirm the latest action (`1` buy / `-1` sell / `0` hold) and the recent
+   performance metrics.
+4. **Decide and trade** – apply your risk rules (position sizing, stop levels)
+   before executing any order that the signal suggests.
+5. **Log and monitor** – record executed trades alongside the generated signal
+   for auditability, and repeat the process daily or at your chosen rebalance
+   cadence.
 
 ## Notes
 - The strategy may only use information available up to the current day.
