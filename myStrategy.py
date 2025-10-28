@@ -43,12 +43,12 @@ def _rsi_last(prices, period):
 
 
 def myStrategy(pastPriceVec, currentPrice):
-	"""EMA crossover filtered by RSI to suit TW equity momentum swings."""
-	fast_period = 18
-	slow_period = 68
-	rsi_period = 10
-	buy_rsi_max = 70
-	sell_rsi_min = 40
+	"""Short-term EMA crossover with ultra-fast RSI guard for swing timing."""
+	fast_period = 4
+	slow_period = 16
+	rsi_period = 2
+	buy_rsi_max = 54
+	sell_rsi_min = 36
 
 	prices = np.append(pastPriceVec, currentPrice)
 	if len(prices) < slow_period + 1:

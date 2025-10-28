@@ -1,7 +1,7 @@
-# Trading Strategy HW02 – Technical Indicators
+# Trading Strategy – Technical Indicators
 
 ## Overview
-This repository contains my submission workspace for HW02. The goal is to design
+This repository contains my submission workspace for CSIE 5434 HW2. The goal is to design
 and tune a deterministic trading strategy that relies solely on technical
 indicators. The core submission is `myStrategy.py`, which exposes a strategy
 function Gradescope will call day by day.

@@ -1,10 +1,15 @@
 import sys
 import numpy as np
 import pandas as pd
+import heapq
+
+
+EMA_CACHE = {}
+RSI_CACHE = {}
 
 
 def _ema_series(prices, period):
-    ema = np.full_like(prices, fill_value=np.nan, dtype=float)
+    ema = np.full(len(prices), np.nan, dtype=float)
     if len(prices) < period:
         return ema
     ema[period - 1] = np.mean(prices[:period])
@@ -45,74 +50,99 @@ def _rsi_series(prices, period):
     return rsi
 
 
-def computeReturnRate(priceVec, fast_period, slow_period, rsi_period, buy_rsi_max, sell_rsi_min):
-    fast_ema = _ema_series(priceVec, fast_period)
-    slow_ema = _ema_series(priceVec, slow_period)
-    rsi = _rsi_series(priceVec, rsi_period)
+def computeReturnRate(
+    priceVec,
+    fast_period,
+    slow_period,
+    rsi_period,
+    buy_rsi_max,
+    sell_rsi_min,
+):
+    fast_ema = EMA_CACHE[fast_period]
+    slow_ema = EMA_CACHE[slow_period]
+    rsi = RSI_CACHE[rsi_period]
 
-    capital = 1000
-    stock_holding = 0
+    capital = 1000.0
+    stock_holding = 0.0
 
     for idx, price in enumerate(priceVec):
-        if idx >= slow_period:
-            fast_today = fast_ema[idx]
-            slow_today = slow_ema[idx]
-            fast_prev = fast_ema[idx - 1]
-            slow_prev = slow_ema[idx - 1]
+        if idx == 0:
+            continue
 
-            if not np.isnan(fast_prev) and not np.isnan(slow_prev):
-                rsi_today = rsi[idx]
+        fast_today = fast_ema[idx]
+        slow_today = slow_ema[idx]
+        fast_prev = fast_ema[idx - 1]
+        slow_prev = slow_ema[idx - 1]
 
-                if fast_today > slow_today and fast_prev <= slow_prev and stock_holding == 0:
-                    if np.isnan(rsi_today) or rsi_today <= buy_rsi_max:
-                        stock_holding = capital / price
-                        capital = 0
-                elif fast_today < slow_today and fast_prev >= slow_prev and stock_holding > 0:
-                    if np.isnan(rsi_today) or rsi_today >= sell_rsi_min:
-                        capital = stock_holding * price
-                        stock_holding = 0
+        if np.isnan(fast_today) or np.isnan(slow_today) or np.isnan(fast_prev) or np.isnan(slow_prev):
+            continue
+
+        cross_up = fast_today > slow_today and fast_prev <= slow_prev
+        cross_down = fast_today < slow_today and fast_prev >= slow_prev
+
+        rsi_today = rsi[idx]
+
+        if stock_holding == 0 and cross_up:
+            rsi_ok = np.isnan(rsi_today) or rsi_today <= buy_rsi_max
+            if rsi_ok:
+                stock_holding = capital / price
+                capital = 0.0
+                continue
+
+        if stock_holding > 0:
+            rsi_exit = np.isnan(rsi_today) or rsi_today >= sell_rsi_min
+            if cross_down and rsi_exit:
+                capital = stock_holding * price
+                stock_holding = 0.0
 
     final_capital = capital + stock_holding * priceVec[-1]
-    return (final_capital - 1000) / 1000
+    return (final_capital - 1000.0) / 1000.0
 
 
 if __name__ == '__main__':
-    returnRateBest = -1.00
     df = pd.read_csv(sys.argv[1])
-    adjClose = df["Adj Close"].values
+    prices = df["Adj Close"].values.astype(float)
 
-    fast_periods = list(range(4, 20, 2))
-    slow_periods = list(range(24, 84, 4))
-    rsi_periods = [10, 14, 20]
-    buy_rsi_maxes = [55, 60, 65, 70]
-    sell_rsi_mins = [40, 45, 50, 55]
+    fast_periods = list(range(2, 12))
+    slow_periods = list(range(6, 40))
+    rsi_periods = [2, 3, 4, 5, 7, 10]
+    buy_rsi_maxes = list(range(48, 62, 2))
+    sell_rsi_mins = list(range(28, 42, 2))
+
+    ema_periods_needed = set(fast_periods + slow_periods)
+    for period in ema_periods_needed:
+        EMA_CACHE[period] = _ema_series(prices, period)
+
+    for period in rsi_periods:
+        RSI_CACHE[period] = _rsi_series(prices, period)
 
     best = None
+    returnRateBest = -np.inf
+    top_heap = []  # min-heap storing the top 5 return rates
+
+    total = 0
 
     for fast_period in fast_periods:
-        print(f"fast_period={fast_period}")
         for slow_period in slow_periods:
             if slow_period <= fast_period:
                 continue
-            print(f"\tslow_period={slow_period}")
             for rsi_period in rsi_periods:
-                print(f"\t\trsi_period={rsi_period}")
                 for buy_rsi_max in buy_rsi_maxes:
                     for sell_rsi_min in sell_rsi_mins:
                         if sell_rsi_min >= buy_rsi_max:
                             continue
-                        returnRate = computeReturnRate(
-                            adjClose,
+                        total += 1
+                        rr = computeReturnRate(
+                            prices,
                             fast_period,
                             slow_period,
                             rsi_period,
                             buy_rsi_max,
                             sell_rsi_min,
                         )
-                        print(
-                            f"\t\t\tbuy_rsi_max={buy_rsi_max}, sell_rsi_min={sell_rsi_min} ==> returnRate={returnRate:.6f}"
-                        )
-                        if returnRate > returnRateBest:
+
+                        if rr > returnRateBest:
+                            returnRateBest = rr
                             best = (
                                 fast_period,
                                 slow_period,
@@ -120,17 +150,49 @@ if __name__ == '__main__':
                                 buy_rsi_max,
                                 sell_rsi_min,
                             )
-                            returnRateBest = returnRate
+                            print(
+                                "New best: fast=%d slow=%d rsi=%d buy<=%d sell>=%d ==> rr=%f"
+                                % (
+                                    fast_period,
+                                    slow_period,
+                                    rsi_period,
+                                    buy_rsi_max,
+                                    sell_rsi_min,
+                                    rr,
+                                )
+                            )
 
-    fastPeriodBest, slowPeriodBest, rsiPeriodBest, buyRsiMaxBest, sellRsiMinBest = best
+                        entry = (rr, fast_period, slow_period, rsi_period, buy_rsi_max, sell_rsi_min)
+                        if len(top_heap) < 5:
+                            heapq.heappush(top_heap, entry)
+                        else:
+                            if rr > top_heap[0][0]:
+                                heapq.heapreplace(top_heap, entry)
+
+    print("Evaluated %d combinations" % total)
+    print("Top 5 settings:")
+    for rr, fast_period, slow_period, rsi_period, buy_rsi_max, sell_rsi_min in sorted(top_heap, reverse=True):
+        print(
+            "rr=%f :: fast=%d slow=%d rsi=%d buy<=%d sell>=%d"
+            % (
+                rr,
+                fast_period,
+                slow_period,
+                rsi_period,
+                buy_rsi_max,
+                sell_rsi_min,
+            )
+        )
+
+    (fast_best, slow_best, rsi_best, buy_best, sell_best) = best
     print(
         "Best settings: fast_period=%d, slow_period=%d, rsi_period=%d, buy_rsi_max=%d, sell_rsi_min=%d ==> returnRate=%f"
         % (
-            fastPeriodBest,
-            slowPeriodBest,
-            rsiPeriodBest,
-            buyRsiMaxBest,
-            sellRsiMinBest,
+            fast_best,
+            slow_best,
+            rsi_best,
+            buy_best,
+            sell_best,
             returnRateBest,
         )
     )
